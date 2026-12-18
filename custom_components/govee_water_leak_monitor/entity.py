@@ -1,8 +1,10 @@
 """Base entities attached to the existing rtl_433 MQTT device."""
 from __future__ import annotations
 
+from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 from homeassistant.util import slugify
 
@@ -20,6 +22,9 @@ class WaterLeakEntity(Entity):
         self.sensor_id = sensor_config["key"]
         self._attr_name = description
         self._attr_unique_id = f"{self.sensor_id}_{slugify(description)}"
+        # A stable, rename-proof role for the Lovelace card to match on.
+        # _attr_name still determines the displayed name.
+        self._attr_translation_key = slugify(description)
         # Device association is assigned to the existing MQTT device in
         # async_added_to_hass; no DeviceInfo is supplied here because HA
         # scopes device identifiers to individual config entries.
@@ -36,8 +41,6 @@ class WaterLeakEntity(Entity):
         return self.device_available
 
     async def async_added_to_hass(self) -> None:
-        from homeassistant.helpers.dispatcher import async_dispatcher_connect
-
         # Link this entity to the existing MQTT device. Device identifiers are
         # unique only within a config entry; DeviceInfo with the MQTT
         # identifier would therefore create a duplicate integration device.
@@ -65,7 +68,7 @@ class WaterLeakEntity(Entity):
                 if (
                     old_device
                     and not remaining
-                    and old_device.config_entries == {self.coordinator.entry.entry_id}
+                    and old_device.config_entry_id == self.coordinator.entry.entry_id
                 ):
                     device_registry.async_remove_device(old_device_id)
 
@@ -75,6 +78,7 @@ class WaterLeakEntity(Entity):
             self._handle_update,
         ))
 
+    @callback
     def _handle_update(self) -> None:
-        """Schedule a state refresh safely on Home Assistant's event loop."""
-        self.coordinator.hass.add_job(self.async_write_ha_state)
+        """Write state; dispatcher signals are sent from the event loop."""
+        self.async_write_ha_state()

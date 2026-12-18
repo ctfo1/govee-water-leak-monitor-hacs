@@ -1,20 +1,72 @@
 /* Govee Water Leak Monitor — aggregate Lovelace card. */
+const GOVEE_DOMAIN = "govee_water_leak_monitor";
+
 class GoveeWaterLeakCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
     this._config = {};
     this._hass = undefined;
+    this._signature = undefined;
+    this._byDevice = new Map();
+    this._indexedEntities = undefined;
+    this._timer = undefined;
   }
 
   setConfig(config) {
     this._config = config || {};
+    this._signature = undefined;
     this._render();
   }
 
   set hass(hass) {
     this._hass = hass;
+    // hass is replaced on every state change anywhere in Home Assistant.
+    // Only rebuild the card when something it displays has changed.
+    const signature = this._computeSignature();
+    if (signature === this._signature) return;
+    this._signature = signature;
     this._render();
+  }
+
+  connectedCallback() {
+    // Keep relative times ("5 minutes ago") current without state changes.
+    if (!this._timer) this._timer = setInterval(() => this._render(), 60000);
+  }
+
+  disconnectedCallback() {
+    if (this._timer) clearInterval(this._timer);
+    this._timer = undefined;
+  }
+
+  _deviceEntities(deviceId) {
+    const entities = this._hass?.entities || {};
+    if (this._indexedEntities !== entities) {
+      // Rebuild the device index only when the entity registry changes.
+      this._byDevice = new Map();
+      for (const [entityId, registry] of Object.entries(entities)) {
+        if (!registry.device_id) continue;
+        if (!this._byDevice.has(registry.device_id)) this._byDevice.set(registry.device_id, []);
+        this._byDevice.get(registry.device_id).push([entityId, registry]);
+      }
+      this._indexedEntities = entities;
+    }
+    return this._byDevice.get(deviceId) || [];
+  }
+
+  _computeSignature() {
+    if (!this._hass) return undefined;
+    const parts = [];
+    for (const sourceId of this._monitorEntities()) {
+      const deviceId = this._hass.entities?.[sourceId]?.device_id;
+      const device = deviceId && this._hass.devices?.[deviceId];
+      parts.push(sourceId, device?.name_by_user || device?.name || "");
+      for (const [entityId] of this._deviceEntities(deviceId)) {
+        const state = this._hass.states[entityId];
+        parts.push(entityId, state?.state, state?.attributes?.friendly_name, state?.attributes?.unit_of_measurement);
+      }
+    }
+    return parts.join("\u0000");
   }
 
   getCardSize() {
@@ -33,9 +85,15 @@ class GoveeWaterLeakCard extends HTMLElement {
     const source = this._hass.entities?.[sourceEntityId];
     const deviceId = source?.device_id;
     if (!deviceId) return undefined;
+    const related = this._deviceEntities(deviceId)
+      .filter(([entityId]) => !domain || entityId.startsWith(`${domain}.`));
+    // Prefer the integration's stable role (survives entity renames).
+    const byRole = related.find(([, registry]) =>
+      registry.platform === GOVEE_DOMAIN && registry.translation_key === role);
+    if (byRole) return byRole[0];
+    // Fall back to names for integration versions without translation keys.
     const matches = [];
-    for (const [entityId, registry] of Object.entries(this._hass.entities || {})) {
-      if (registry.device_id !== deviceId || (domain && !entityId.startsWith(`${domain}.`))) continue;
+    for (const [entityId] of related) {
       const name = (this._hass.states[entityId]?.attributes?.friendly_name || entityId).toLowerCase();
       if (candidates.some((candidate) => name === candidate)) return entityId;
       if (candidates.some((candidate) => name.includes(candidate))) matches.push(entityId);
@@ -52,8 +110,8 @@ class GoveeWaterLeakCard extends HTMLElement {
         if (state.attributes.device_class !== "moisture") return false;
         // Only include moisture sensors that have been paired with this integration.
         return Boolean(
-          this._entityFor(id, "acknowledged", ["leak acknowledged", "acknowledged"], "switch") ||
-          this._entityFor(id, "reset_button", ["reset to dry"], "button")
+          this._entityFor(id, "leak_acknowledged", ["leak acknowledged", "acknowledged"], "switch") ||
+          this._entityFor(id, "reset_to_dry", ["reset to dry"], "button")
         );
       })
       .sort((a, b) => {
@@ -99,9 +157,15 @@ class GoveeWaterLeakCard extends HTMLElement {
 
   _batteryMarkup(sourceId) {
     const sourceDeviceId = this._hass.entities?.[sourceId]?.device_id;
-    const batteryCandidates = Object.entries(this._hass.entities || {})
-      .filter(([entityId, registry]) => {
-        if (registry.device_id !== sourceDeviceId || !entityId.startsWith("sensor.")) return false;
+    const deviceEntities = sourceDeviceId ? this._deviceEntities(sourceDeviceId) : [];
+    const byDeviceClass = deviceEntities.find(([entityId]) => {
+      const attributes = this._hass.states[entityId]?.attributes;
+      return entityId.startsWith("sensor.") && attributes?.device_class === "battery"
+        && (attributes?.unit_of_measurement || "%") === "%";
+    });
+    const batteryCandidates = byDeviceClass ? [byDeviceClass[0]] : deviceEntities
+      .filter(([entityId]) => {
+        if (!entityId.startsWith("sensor.")) return false;
         const name = (this._hass.states[entityId]?.attributes?.friendly_name || entityId).toLowerCase();
         return name === "battery" || (name.includes("battery") && !/(last|report|mv|voltage|ok)/.test(name));
       })
@@ -139,8 +203,8 @@ class GoveeWaterLeakCard extends HTMLElement {
     const deviceLink = deviceId
       ? `<a class="device-link" href="/config/devices/device/${this._escape(encodeURIComponent(deviceId))}" data-device-id="${this._escape(deviceId)}">${this._escape(title)}</a>`
       : this._escape(title);
-    const ack = this._entityFor(sourceId, "acknowledged", ["leak acknowledged", "acknowledged"], "switch");
-    const reset = this._entityFor(sourceId, "reset_button", ["reset to dry"], "button");
+    const ack = this._entityFor(sourceId, "leak_acknowledged", ["leak acknowledged", "acknowledged"], "switch");
+    const reset = this._entityFor(sourceId, "reset_to_dry", ["reset to dry"], "button");
     const lastWet = this._entityFor(sourceId, "last_wet_event", ["last wet event"], "sensor");
     const ackState = ack && this._hass.states[ack];
     const status = wet ? "Wet" : (available ? "Dry" : "Unavailable");

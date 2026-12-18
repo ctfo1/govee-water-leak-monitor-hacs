@@ -1,3 +1,22 @@
+# Changelog
+
+## 0.3.14
+
+- Detect whether each rtl_433 instance publishes retained MQTT messages, using a one-off probe subscription after its first live message. If it does not, raise a Home Assistant Repairs issue; the issue clears once retain is enabled.
+- Make the rtl_433 device topic prefix configurable in the integration options (default `rtl_433/+/devices`). Existing sensors keep their entity IDs with the default prefix.
+- Fix automatic Lovelace resource registration: the retry after startup ran off the event loop and failed; the resource store is now loaded directly.
+- Detect Lovelace YAML resource mode correctly (`resource_mode`), so YAML users get the manual-setup message instead of an error.
+- Fix config-flow abort messages and remove unused options-menu strings.
+- Serialize MQTT discovery processing per sensor so repeated discovery messages cannot add duplicate entities.
+- Skip a reminder while the previous reminder for the same sensor is still being sent.
+- Write entity state directly from dispatcher signals instead of routing through the executor.
+- Use `DeviceEntry.config_entry_id` (the `config_entries` property is deprecated).
+- Remove the unused binary sensor platform module.
+- Lovelace card: match related entities by integration and role instead of display name, so renamed entities keep working; prefer the battery `device_class`; re-render only when displayed state changes, plus once a minute for relative times.
+- Declare the minimum Home Assistant version (2026.11.0) in `hacs.json`.
+- Document the rtl_433 retain requirement, the topic prefix option, and that Last Notification includes Home Assistant persistent notifications.
+- Add hassfest and HACS validation workflows.
+
 ## 0.3.13
 
 - Process retained MQTT messages only for `detect_wet`; ignore retained events, timestamps, battery fields, and all other telemetry.
@@ -25,8 +44,6 @@
 - Retain the Reset to Dry MQTT state publication so a stale retained wet value is replaced across Home Assistant restarts.
 - Add a battery last-report timestamp tooltip when a valid report time exists, and reduce the battery percentage text size.
 - Standardize the Last Leak Started entity ID to `sensor.govee_water_leak_monitor_[device_name]_leak_started` while preserving its unique ID.
-
-# Changelog
 
 ## 0.3.9
 - Lovelace card now automatically displays all discovered Govee leak monitors, each in its own compact card section.

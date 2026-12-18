@@ -7,33 +7,34 @@
       }
     },
     "abort": {
-      "already_configured": {
-        "title": "Already configured",
-        "description": "Only one Govee Water Leak Monitor instance is supported."
-      },
-      "mqtt_not_loaded": {
-        "title": "MQTT is required",
-        "description": "Configure and start the Home Assistant MQTT integration before adding Govee Water Leak Monitor."
-      }
+      "already_configured": "Only one Govee Water Leak Monitor instance is supported.",
+      "mqtt_not_loaded": "Configure and start the Home Assistant MQTT integration before adding Govee Water Leak Monitor."
     }
   },
   "options": {
     "step": {
-      "init": {
-        "title": "Govee Water Leak Monitor",
-        "menu_options": {
-          "settings": "Notification targets and reminders"
-        }
-      },
       "settings": {
-        "title": "Notification settings",
-        "description": "Choose the SMTP email notification entities, Home Assistant notify services, and reminder interval.",
+        "title": "Settings",
+        "description": "Choose the SMTP email notification entities, Home Assistant notify services, reminder interval, and the rtl_433 MQTT topic prefix.",
         "data": {
-          "reminder_interval": "Email reminder interval (minutes)",
+          "reminder_interval": "Reminder interval (minutes)",
           "email_targets": "Email targets (SMTP notify entities)",
-          "mobile_targets": "Mobile notification targets"
+          "mobile_targets": "Mobile notification targets",
+          "topic_prefix": "rtl_433 device topic prefix"
+        },
+        "data_description": {
+          "topic_prefix": "Topic before /Govee-Water/<sensor id>/<field>. Use + for a single-level wildcard, such as the rtl_433 hostname. Default: rtl_433/+/devices"
         }
       }
+    },
+    "error": {
+      "invalid_topic_prefix": "Enter an MQTT topic prefix without '#', without a leading or trailing '/', and with '+' only as a whole level (for example rtl_433/+/devices)."
+    }
+  },
+  "issues": {
+    "rtl433_no_retain": {
+      "title": "rtl_433 is not retaining MQTT messages",
+      "description": "rtl_433 instance `{instance}` did not provide a retained copy of `{topic}`. Govee Water Leak Monitor's Reset to Dry publishes a retained dry state, which assumes rtl_433 also retains its messages. Without retain, a leak reported after a Reset to Dry can be replaced by the stale retained dry state when Home Assistant restarts or reconnects to MQTT, and the active leak alert would be cleared.\n\nEnable retain in rtl_433's MQTT output, for example `-F mqtt://HOST:1883,retain=1` or `output mqtt://HOST:1883,retain=1` in rtl_433.conf, then restart rtl_433. This issue clears automatically within an hour once rtl_433 retains its messages."
     }
   }
 }
