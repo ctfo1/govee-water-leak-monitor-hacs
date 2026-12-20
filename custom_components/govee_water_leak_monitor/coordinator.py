@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 from datetime import datetime, timedelta
 from typing import Any, Callable
 
@@ -13,6 +12,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util, slugify
@@ -21,20 +21,26 @@ from .const import (
     CONF_EMAIL_TARGETS,
     CONF_MOBILE_TARGETS,
     CONF_REMINDER_INTERVAL,
+    CONF_TOPIC_PREFIX,
     DEFAULT_OPTIONS,
+    DEFAULT_TOPIC_PREFIX,
     DOMAIN,
+    GOVEE_MODEL,
+    ISSUE_NO_RETAIN,
+    RETAIN_PROBE_DELAY,
+    RETAIN_PROBE_PREFERRED_FIELD,
+    RETAIN_PROBE_TIMEOUT,
+    RTL433_ONLY_FIELDS_EXCLUDED,
     SIGNAL_UPDATE,
     STORAGE_KEY,
     STORAGE_VERSION,
 )
+from .topics import InvalidTopicPrefix, TopicScheme
 
 _LOGGER = logging.getLogger(__name__)
-_RTL433_TOPIC_RE = re.compile(
-    r"^rtl_433/([^/]+)/devices/Govee-Water/([^/]+)/([^/]+)$"
-)
-_STATE_TOPIC_RE = re.compile(
-    r"^rtl_433/([^/]+)/devices/Govee-Water/([^/]+)/detect_wet$"
-)
+# After a failed retain probe, probe that rtl_433 instance again at most this
+# often so the Repairs issue clears once rtl_433 is reconfigured.
+_RETAIN_REPROBE_INTERVAL = timedelta(hours=1)
 
 
 class WaterLeakCoordinator:
@@ -63,6 +69,25 @@ class WaterLeakCoordinator:
         self._unsub_timer = None
         self._unsub_ack = None
         self._unsub_device_registry = None
+        try:
+            self.topics = TopicScheme(self.options.get(CONF_TOPIC_PREFIX) or DEFAULT_TOPIC_PREFIX)
+        except InvalidTopicPrefix:
+            _LOGGER.error(
+                "Invalid rtl_433 topic prefix %r; using %s",
+                self.options.get(CONF_TOPIC_PREFIX), DEFAULT_TOPIC_PREFIX,
+            )
+            self.topics = TopicScheme(DEFAULT_TOPIC_PREFIX)
+        # Discovery messages for one sensor are processed one at a time.
+        self._discovery_locks: dict[str, asyncio.Lock] = {}
+        # At most one reminder is queued or in progress per sensor.
+        self._reminder_pending: set[str] = set()
+        # rtl_433 retain detection, per rtl_433 instance.
+        self._retain_ok: dict[str, bool] = {}
+        self._retain_probed_at: dict[str, datetime] = {}
+        self._retain_probing: set[str] = set()
+        self._probe_tasks: set[asyncio.Task] = set()
+        # Latest live payload per topic for rtl_433-only fields (probe input).
+        self._live_payloads: dict[str, str] = {}
 
     @property
     def sensors(self) -> list[dict[str, Any]]:
@@ -141,12 +166,14 @@ class WaterLeakCoordinator:
 
         unsub = await mqtt.async_subscribe(
             self.hass,
-            "rtl_433/+/devices/Govee-Water/+/+",
+            self.topics.subscription,
             self._async_rtl433_message,
             qos=0,
         )
         self._mqtt_unsubs.append(unsub)
-        _LOGGER.info("Listening for rtl_433 Govee Water MQTT sensors")
+        _LOGGER.info(
+            "Listening for rtl_433 Govee Water MQTT sensors on %s", self.topics.subscription
+        )
 
     async def async_shutdown(self) -> None:
         """Remove timers and MQTT subscriptions."""
@@ -160,13 +187,18 @@ class WaterLeakCoordinator:
             unsubscribe()
         self._mqtt_unsubs.clear()
         self._shutting_down = True
-        workers = list(self._message_workers.values()) + list(self._notification_workers.values())
+        workers = (
+            list(self._message_workers.values())
+            + list(self._notification_workers.values())
+            + list(self._probe_tasks)
+        )
         for worker in workers:
             worker.cancel()
         if workers:
             await asyncio.gather(*workers, return_exceptions=True)
         self._message_workers.clear()
         self._notification_workers.clear()
+        self._probe_tasks.clear()
 
     @callback
     def _async_discovery_message(self, message) -> None:
@@ -184,16 +216,37 @@ class WaterLeakCoordinator:
         if len(parts) < 4 or parts[0] not in self._discovery_prefixes or parts[1] != "binary_sensor":
             return
         device_data = config.get("device") or {}
-        if device_data.get("model") != "Govee-Water":
+        if device_data.get("model") != GOVEE_MODEL:
             return
         if device_data.get("manufacturer") != "rtl_433":
             return
 
         state_topic = config.get("state_topic", "")
-        match = _STATE_TOPIC_RE.match(state_topic)
+        match = self.topics.match_state_topic(state_topic)
         if not match:
             return
-        instance_id, sensor_number = match.groups()
+        instance_id, sensor_number = match.instance_id, match.sensor_number
+        key = slugify(f"{instance_id}_{sensor_number}")
+        # rtl_433 can publish the same config more than once in quick
+        # succession. Without serialization, two tasks could both decide the
+        # sensor is new and add its entities twice.
+        lock = self._discovery_locks.setdefault(key, asyncio.Lock())
+        async with lock:
+            await self._async_process_govee_discovery(
+                topic, config, device_data, state_topic, instance_id, sensor_number, key
+            )
+
+    async def _async_process_govee_discovery(
+        self,
+        topic: str,
+        config: dict[str, Any],
+        device_data: dict[str, Any],
+        state_topic: str,
+        instance_id: str,
+        sensor_number: str,
+        key: str,
+    ) -> None:
+        """Process a Govee-Water discovery message; serialized per sensor."""
         identifiers = device_data.get("identifiers", [])
         if isinstance(identifiers, str):
             identifiers = [identifiers]
@@ -245,7 +298,6 @@ class WaterLeakCoordinator:
                     source_entity_id = entity.entity_id
                     break
 
-        key = slugify(f"{instance_id}_{sensor_number}")
         name = (
             mqtt_device.name_by_user
             or mqtt_device.name
@@ -300,10 +352,14 @@ class WaterLeakCoordinator:
     @callback
     def _async_rtl433_message(self, message) -> None:
         """Queue MQTT fields in callback-arrival order for their sensor."""
-        match = _RTL433_TOPIC_RE.match(message.topic)
+        match = self.topics.match(message.topic)
         if not match:
             return
-        instance_id, sensor_number, field = match.groups()
+        instance_id, sensor_number, field = match.instance_id, match.sensor_number, match.field
+        retained = bool(getattr(message, "retain", False))
+        if field not in RTL433_ONLY_FIELDS_EXCLUDED and not retained:
+            self._live_payloads[message.topic] = str(message.payload)
+            self._maybe_probe_retain(instance_id, message.topic)
         key = self._by_source.get((instance_id, sensor_number))
         if key is None:
             return
@@ -312,7 +368,7 @@ class WaterLeakCoordinator:
         queue.put_nowait((
             field,
             message.payload,
-            bool(getattr(message, "retain", False)),
+            retained,
             dt_util.utcnow().isoformat(),
         ))
         worker = self._message_workers.get(key)
@@ -417,6 +473,8 @@ class WaterLeakCoordinator:
                         operation, sensor_id,
                     )
                 finally:
+                    if operation == "reminder":
+                        self._reminder_pending.discard(sensor_id)
                     queue.task_done()
         finally:
             self._notification_workers.pop(sensor_id, None)
@@ -474,6 +532,97 @@ class WaterLeakCoordinator:
                 data["last_battery_report"] = now
             self._signal_update(sensor_id)
             await self._async_save()
+
+    @callback
+    def _maybe_probe_retain(self, instance_id: str, topic: str) -> None:
+        """Start a retain probe for an rtl_433 instance if one is due."""
+        if self._shutting_down or instance_id in self._retain_probing:
+            return
+        if self._retain_ok.get(instance_id):
+            return
+        last = self._retain_probed_at.get(instance_id)
+        if last is not None and dt_util.utcnow() - last < _RETAIN_REPROBE_INTERVAL:
+            return
+        self._retain_probing.add(instance_id)
+        task = self.hass.async_create_background_task(
+            self._async_probe_retain(instance_id, topic),
+            f"{DOMAIN} retain probe {instance_id}",
+        )
+        self._probe_tasks.add(task)
+        task.add_done_callback(self._probe_tasks.discard)
+
+    async def _async_probe_retain(self, instance_id: str, trigger_topic: str) -> None:
+        """Check whether rtl_433 publishes its MQTT messages with retain.
+
+        A subscriber cannot see the retain flag on live messages: the broker
+        clears it when forwarding to an existing subscription. Instead, after
+        a live rtl_433 message arrives, make a new subscription to that exact
+        topic. The broker replays a retained copy only if rtl_433 retained it.
+        The replayed payload must equal a payload just received live, so a
+        stale retained message from an earlier configuration cannot pass.
+        """
+        from homeassistant.components import mqtt
+
+        try:
+            await asyncio.sleep(RETAIN_PROBE_DELAY)
+            base_topic = trigger_topic.rsplit("/", 1)[0]
+            preferred = f"{base_topic}/{RETAIN_PROBE_PREFERRED_FIELD}"
+            topic = preferred if preferred in self._live_payloads else trigger_topic
+            expected = {self._live_payloads[topic]}
+            replayed = asyncio.Event()
+
+            @callback
+            def _on_message(message) -> None:
+                # A newer live packet may land during the probe; accept it too.
+                if not message.retain:
+                    expected.add(str(message.payload))
+                elif str(message.payload) in expected | {self._live_payloads.get(topic)}:
+                    replayed.set()
+
+            unsubscribe = await mqtt.async_subscribe(self.hass, topic, _on_message, qos=0)
+            try:
+                await asyncio.wait_for(replayed.wait(), timeout=RETAIN_PROBE_TIMEOUT)
+                retained = True
+            except TimeoutError:
+                retained = False
+            finally:
+                unsubscribe()
+
+            if not retained and not mqtt.is_connected(self.hass):
+                # Inconclusive; try again on the next live message.
+                _LOGGER.debug("MQTT disconnected during retain probe for %s", instance_id)
+                return
+
+            self._retain_probed_at[instance_id] = dt_util.utcnow()
+            self._retain_ok[instance_id] = retained
+            issue_id = self._retain_issue_id(instance_id)
+            if retained:
+                _LOGGER.debug("rtl_433 instance %s publishes retained messages", instance_id)
+                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            else:
+                _LOGGER.warning(
+                    "rtl_433 instance %s does not appear to publish retained MQTT "
+                    "messages (no retained copy of %s). Enable retain in rtl_433's "
+                    "MQTT output, e.g. -F mqtt://HOST:1883,retain=1",
+                    instance_id, topic,
+                )
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    issue_id,
+                    is_fixable=False,
+                    is_persistent=False,
+                    severity=ir.IssueSeverity.WARNING,
+                    translation_key=ISSUE_NO_RETAIN,
+                    translation_placeholders={"instance": instance_id, "topic": topic},
+                    learn_more_url="https://github.com/ctfo1/govee-water-leak-monitor-hacs#rtl_433-retain-requirement",
+                )
+        finally:
+            self._retain_probing.discard(instance_id)
+
+    @staticmethod
+    def _retain_issue_id(instance_id: str) -> str:
+        return f"{ISSUE_NO_RETAIN}_{slugify(instance_id)}"
 
     async def async_set_acknowledged(self, sensor_id: str, acknowledged: bool) -> None:
         """Set acknowledgment for the current leak episode."""
@@ -608,7 +757,12 @@ class WaterLeakCoordinator:
         """Queue reminders only for currently active, unacknowledged leaks."""
         for item in self.sensors:
             data = self.sensor_state(item["key"])
+            if item["key"] in self._reminder_pending:
+                # A slow notification service must not let reminders pile up.
+                _LOGGER.debug("Previous reminder for %s still pending; skipping", item["key"])
+                continue
             if data.get("active") and not data.get("acknowledged"):
+                self._reminder_pending.add(item["key"])
                 self._queue_notification_operation(
                     item, "reminder", self._episode_generation.get(item["key"], 0)
                 )
@@ -661,7 +815,7 @@ class WaterLeakCoordinator:
                     if (
                         old_device
                         and not remaining
-                        and old_device.config_entries == {self.entry.entry_id}
+                        and old_device.config_entry_id == self.entry.entry_id
                     ):
                         device_registry.async_remove_device(old_device_id)
         return linked

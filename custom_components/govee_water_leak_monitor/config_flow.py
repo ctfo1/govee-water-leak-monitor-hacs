@@ -12,9 +12,11 @@ from .const import (
     CONF_EMAIL_TARGETS,
     CONF_MOBILE_TARGETS,
     CONF_REMINDER_INTERVAL,
+    CONF_TOPIC_PREFIX,
     DEFAULT_OPTIONS,
     DOMAIN,
 )
+from .topics import InvalidTopicPrefix, validate_topic_prefix
 
 
 class GoveeWaterLeakMonitorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -51,17 +53,25 @@ class GoveeWaterLeakMonitorOptionsFlow(config_entries.OptionsFlowWithReload):
         return await self.async_step_settings(user_input)
 
     async def async_step_settings(self, user_input=None):
+        errors: dict[str, str] = {}
         if user_input is not None:
-            options = dict(self.options)
-            options.update(user_input)
-            options[CONF_EMAIL_TARGETS] = self._as_list(user_input.get(CONF_EMAIL_TARGETS, []))
-            options[CONF_MOBILE_TARGETS] = self._as_list(user_input.get(CONF_MOBILE_TARGETS, []))
-            return self.async_create_entry(title="", data=options)
+            try:
+                topic_prefix = validate_topic_prefix(user_input.get(CONF_TOPIC_PREFIX, ""))
+            except InvalidTopicPrefix:
+                errors[CONF_TOPIC_PREFIX] = "invalid_topic_prefix"
+            else:
+                options = dict(self.options)
+                options.update(user_input)
+                options[CONF_TOPIC_PREFIX] = topic_prefix
+                options[CONF_EMAIL_TARGETS] = self._as_list(user_input.get(CONF_EMAIL_TARGETS, []))
+                options[CONF_MOBILE_TARGETS] = self._as_list(user_input.get(CONF_MOBILE_TARGETS, []))
+                return self.async_create_entry(title="", data=options)
 
+        current = {**self.options, **(user_input or {})}
         schema = vol.Schema({
             vol.Required(
                 CONF_REMINDER_INTERVAL,
-                default=self.options[CONF_REMINDER_INTERVAL],
+                default=current[CONF_REMINDER_INTERVAL],
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
                     min=1, max=1440, step=1, mode=selector.NumberSelectorMode.BOX
@@ -69,13 +79,13 @@ class GoveeWaterLeakMonitorOptionsFlow(config_entries.OptionsFlowWithReload):
             ),
             vol.Optional(
                 CONF_EMAIL_TARGETS,
-                default=self._as_list(self.options[CONF_EMAIL_TARGETS]),
+                default=self._as_list(current[CONF_EMAIL_TARGETS]),
             ): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain="notify", integration="smtp", multiple=True)
             ),
             vol.Optional(
                 CONF_MOBILE_TARGETS,
-                default=self._as_list(self.options[CONF_MOBILE_TARGETS]),
+                default=self._as_list(current[CONF_MOBILE_TARGETS]),
             ): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=self._mobile_notify_options(),
@@ -84,8 +94,12 @@ class GoveeWaterLeakMonitorOptionsFlow(config_entries.OptionsFlowWithReload):
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
+            vol.Required(
+                CONF_TOPIC_PREFIX,
+                default=current[CONF_TOPIC_PREFIX],
+            ): selector.TextSelector(),
         })
-        return self.async_show_form(step_id="settings", data_schema=schema)
+        return self.async_show_form(step_id="settings", data_schema=schema, errors=errors)
 
     @staticmethod
     def _as_list(value):

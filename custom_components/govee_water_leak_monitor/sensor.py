@@ -93,6 +93,12 @@ class LeakStartedSensor(_TimestampSensor):
 
 
 class LastNotificationSensor(_TimestampSensor):
+    """Time of the most recent leak notification.
+
+    A Home Assistant persistent notification counts, so this updates even when
+    no email or mobile targets are configured.
+    """
+
     def __init__(self, coordinator, config):
         super().__init__(coordinator, config, "Last Notification", "last_notification")
         # Preserve the existing unique ID across the display-name change.
