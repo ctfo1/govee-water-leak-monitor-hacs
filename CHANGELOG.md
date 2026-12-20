@@ -3,6 +3,7 @@
 ## 0.3.15
 
 - Move Test Notification from a button on every leak sensor to the integration's options (gear icon > **Send test notification**). Notification targets are global, so one test now goes to every saved email and mobile target, and the result says how many targets accepted it. The old per-sensor buttons are removed automatically on upgrade.
+- Fix hassfest validation: sort manifest keys, declare the integration as config-entry only, remove HTML-like text from the topic prefix help, and add a 256 px `logo.png` (the 512 px original is now `logo@2x.png`).
 
 ## 0.3.14
 

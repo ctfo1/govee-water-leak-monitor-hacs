@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -10,6 +11,8 @@ from homeassistant.helpers import issue_registry as ir
 from .const import DEFAULT_OPTIONS, DOMAIN, PLATFORMS
 from .coordinator import WaterLeakCoordinator
 from .frontend import async_register_lovelace_resource, async_register_static_card
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 def _options(entry: ConfigEntry) -> dict:

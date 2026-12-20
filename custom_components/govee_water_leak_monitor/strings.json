@@ -39,7 +39,7 @@
           "topic_prefix": "rtl_433 device topic prefix"
         },
         "data_description": {
-          "topic_prefix": "Topic before /Govee-Water/<sensor id>/<field>. Use + for a single-level wildcard, such as the rtl_433 hostname. Default: rtl_433/+/devices"
+          "topic_prefix": "Topic before /Govee-Water/SENSOR_ID/FIELD. Use + for a single-level wildcard, such as the rtl_433 hostname. Default: rtl_433/+/devices"
         }
       }
     }
