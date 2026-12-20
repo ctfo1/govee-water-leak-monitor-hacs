@@ -685,16 +685,47 @@ class WaterLeakCoordinator:
             item["sensor_number"],
         )
 
-    async def async_test_notifications(self, sensor_id: str) -> None:
-        """Send a test notification without changing leak state."""
-        item = self.sensor_config(sensor_id)
-        if item is None:
-            return
-        _, friendly, _ = self._sensor_context(item)
-        title = f"Govee Water Leak Monitor: Test – {friendly}"
-        message = f"This is a test notification for {friendly}. No leak state was changed."
-        await self._async_send_email(item, title=title, message=message)
-        await self._async_send_mobile(item, title, message)
+    async def async_test_notifications(self) -> int:
+        """Send a test message to every configured target.
+
+        Notification targets are global, so the test is not tied to a sensor
+        and changes no leak state. Returns the number of targets that accepted
+        the message.
+        """
+        title = "Govee Water Leak Monitor: Test"
+        message = (
+            "This is a test notification from Govee Water Leak Monitor. "
+            "No leak state was changed."
+        )
+        sent = 0
+        for target in self._targets(CONF_EMAIL_TARGETS):
+            try:
+                await self.hass.services.async_call(
+                    "notify",
+                    "send_message",
+                    {"title": title, "message": message},
+                    target={"entity_id": target},
+                    blocking=True,
+                )
+                sent += 1
+            except HomeAssistantError:
+                _LOGGER.exception("Unable to send test email using notify entity %s", target)
+        for target in self._targets(CONF_MOBILE_TARGETS):
+            service = target.removeprefix("notify.")
+            try:
+                await self.hass.services.async_call("notify", service, {
+                    "title": title,
+                    "message": message,
+                    "data": {"tag": f"{DOMAIN}_test"},
+                }, blocking=True)
+                sent += 1
+            except HomeAssistantError:
+                _LOGGER.exception("Unable to send test mobile notification using %s", target)
+        return sent
+
+    def notification_target_count(self) -> int:
+        """Return how many email and mobile targets are configured."""
+        return len(self._targets(CONF_EMAIL_TARGETS)) + len(self._targets(CONF_MOBILE_TARGETS))
 
     async def _async_restore_wet(self, item: dict[str, Any]) -> None:
         """Restore retained/current wet state without treating it as a new event."""

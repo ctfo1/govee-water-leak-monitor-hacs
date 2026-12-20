@@ -170,3 +170,12 @@ async def test_unload_and_remove_clears_issues(hass, mqtt_mock, no_frontend):
     assert await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert not ir.async_get(hass).async_get_issue(DOMAIN, "rtl433_no_retain_pi")
+
+
+async def test_upgrade_removes_old_test_notification_buttons(hass, mqtt_mock, no_frontend):
+    registry = er.async_get(hass)
+    stale = registry.async_get_or_create(
+        "button", DOMAIN, "pi_123_test_notification", suggested_object_id="old_test"
+    )
+    await setup_integration(hass)
+    assert registry.async_get(stale.entity_id) is None

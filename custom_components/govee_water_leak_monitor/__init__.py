@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -10,6 +11,8 @@ from homeassistant.helpers import issue_registry as ir
 from .const import DEFAULT_OPTIONS, DOMAIN, PLATFORMS
 from .coordinator import WaterLeakCoordinator
 from .frontend import async_register_lovelace_resource, async_register_static_card
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 def _options(entry: ConfigEntry) -> dict:
@@ -25,14 +28,15 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up a Govee Water Leak Monitor config entry."""
-    # Remove obsolete entities from v0.3.0/v0.3.1 before forwarding the
+    # Remove obsolete entities from earlier versions before forwarding the
     # replacement platforms. The source MQTT entities are never touched.
+    # The per-sensor Test Notification button moved to the options flow.
     entity_registry = er.async_get(hass)
     await entity_registry.async_wait_loaded()
     obsolete = {
         "binary_sensor": {"leak_alert_active", "acknowledged"},
         "sensor": {"battery_voltage", "battery_ok_raw"},
-        "button": {"acknowledge_leak", "reset_acknowledgment"},
+        "button": {"acknowledge_leak", "reset_acknowledgment", "test_notification"},
     }
     for registry_entry in list(entity_registry.entities.values()):
         if registry_entry.platform != DOMAIN:
