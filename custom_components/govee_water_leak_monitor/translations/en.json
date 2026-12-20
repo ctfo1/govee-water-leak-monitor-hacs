@@ -12,7 +12,23 @@
     }
   },
   "options": {
+    "abort": {
+      "no_notification_targets": "No email or mobile notification targets are configured. Add targets in Settings, then try again.",
+      "not_loaded": "The integration is not loaded. Reload it and try again.",
+      "test_notification_failed": "The test notification reached {sent} of {total} targets. Check the Home Assistant log for the targets that failed.",
+      "test_notification_sent": "A test notification was sent to {total} targets. No leak state was changed."
+    },
+    "error": {
+      "invalid_topic_prefix": "Enter an MQTT topic prefix without '#', without a leading or trailing '/', and with '+' only as a whole level (for example rtl_433/+/devices)."
+    },
     "step": {
+      "init": {
+        "title": "Govee Water Leak Monitor",
+        "menu_options": {
+          "settings": "Settings",
+          "test_notification": "Send test notification"
+        }
+      },
       "settings": {
         "title": "Settings",
         "description": "Choose the SMTP email notification entities, Home Assistant notify services, reminder interval, and the rtl_433 MQTT topic prefix.",
@@ -26,9 +42,6 @@
           "topic_prefix": "Topic before /Govee-Water/<sensor id>/<field>. Use + for a single-level wildcard, such as the rtl_433 hostname. Default: rtl_433/+/devices"
         }
       }
-    },
-    "error": {
-      "invalid_topic_prefix": "Enter an MQTT topic prefix without '#', without a leading or trailing '/', and with '+' only as a whole level (for example rtl_433/+/devices)."
     }
   },
   "issues": {

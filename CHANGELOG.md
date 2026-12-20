@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.15
+
+- Move Test Notification from a button on every leak sensor to the integration's options (gear icon > **Send test notification**). Notification targets are global, so one test now goes to every saved email and mobile target, and the result says how many targets accepted it. The old per-sensor buttons are removed automatically on upgrade.
+
 ## 0.3.14
 
 - Detect whether each rtl_433 instance publishes retained MQTT messages, using a one-off probe subscription after its first live message. If it does not, raise a Home Assistant Repairs issue; the issue clears once retain is enabled.
