@@ -43,14 +43,30 @@ class GoveeWaterLeakMonitorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class GoveeWaterLeakMonitorOptionsFlow(config_entries.OptionsFlowWithReload):
-    """Manage notification targets and reminder frequency."""
+    """Manage settings and send a test notification."""
 
     @property
     def options(self) -> dict[str, Any]:
         return {**DEFAULT_OPTIONS, **self.config_entry.options}
 
     async def async_step_init(self, user_input=None):
-        return await self.async_step_settings(user_input)
+        return self.async_show_menu(
+            step_id="init", menu_options=["settings", "test_notification"]
+        )
+
+    async def async_step_test_notification(self, user_input=None):
+        """Send a test message to the saved notification targets."""
+        coordinator = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
+        if coordinator is None:
+            return self.async_abort(reason="not_loaded")
+        total = coordinator.notification_target_count()
+        if total == 0:
+            return self.async_abort(reason="no_notification_targets")
+        sent = await coordinator.async_test_notifications()
+        return self.async_abort(
+            reason="test_notification_sent" if sent == total else "test_notification_failed",
+            description_placeholders={"sent": str(sent), "total": str(total)},
+        )
 
     async def async_step_settings(self, user_input=None):
         errors: dict[str, str] = {}

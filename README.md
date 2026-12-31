@@ -64,7 +64,7 @@ The values matched by `+` identify the rtl_433 instance; with no wildcard, the p
 2. Install **Govee Water Leak Monitor**.
 3. Restart Home Assistant.
 4. Add the integration if it is not already configured.
-5. Configure notification targets, reminder frequency, and (if needed) the MQTT topic prefix in the integration options.
+5. Configure notification targets, reminder frequency, and (if needed) the MQTT topic prefix in the integration options (the gear icon on the integration page, then **Settings**). Choose **Send test notification** from the same menu to check your targets; the test goes to every saved email and mobile target and does not change any leak state.
 
 ### Manual
 
@@ -87,7 +87,7 @@ Add a single card to display all discovered Govee leak monitors, each in its own
 type: custom:govee-water-leak-card
 ```
 
-The card displays the existing rtl_433 device name (without the moisture entity's trailing “Water Sensor” label), wet/dry state, water-last-detected time (only after a wet report has been received), and battery level when known. While wet, it displays the acknowledgment and Reset to Dry controls. It intentionally omits Test Notification and diagnostic timestamp details. The card automatically discovers the integration-managed moisture sensors and their related battery, acknowledgment, and reset entities, matching the integration's entities by role so that renaming them does not affect the card. No per-sensor selection is required.
+The card displays the existing rtl_433 device name (without the moisture entity's trailing “Water Sensor” label), wet/dry state, water-last-detected time (only after a wet report has been received), and battery level when known. While wet, it displays the acknowledgment and Reset to Dry controls. It intentionally omits diagnostic timestamp details. The card automatically discovers the integration-managed moisture sensors and their related battery, acknowledgment, and reset entities, matching the integration's entities by role so that renaming them does not affect the card. No per-sensor selection is required.
 
 ## Entity behavior
 
@@ -101,6 +101,5 @@ The card displays the existing rtl_433 device name (without the moisture entity'
 | Last Notification | Timestamp of the most recent leak notification. A Home Assistant persistent notification counts, so this updates even when no email or mobile targets are configured; it also updates for each email or mobile notification sent successfully |
 | Last Event | Most recent live event label, timestamped using Home Assistant message-receipt time; retained events are ignored |
 | Reset to Dry | Publishes retained `detect_wet=0` and `event=HA Button Press` |
-| Test Notification | Sends a test notification without changing leak state |
 
 Battery percentage, battery voltage, and signal measurements remain provided by rtl_433.

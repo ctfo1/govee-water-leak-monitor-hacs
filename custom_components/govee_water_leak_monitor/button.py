@@ -1,4 +1,4 @@
-"""Leak-management and test buttons."""
+"""Leak-management buttons."""
 from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
@@ -10,13 +10,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = hass.data["govee_water_leak_monitor"][entry.entry_id]
 
     def create(configs):
-        entities = []
-        for config in configs:
-            entities.extend((
-                ResetToDryButton(coordinator, config),
-                TestNotificationButton(coordinator, config),
-            ))
-        return entities
+        return [ResetToDryButton(coordinator, config) for config in configs]
 
     coordinator.register_entity_adder("button", async_add_entities, create)
 
@@ -37,16 +31,3 @@ class ResetToDryButton(WaterLeakEntity, ButtonEntity):
     async def async_press(self):
         await self.coordinator.async_reset_to_dry(self.sensor_id)
 
-
-class TestNotificationButton(WaterLeakEntity, ButtonEntity):
-    """Send a test email and mobile notification."""
-
-    def __init__(self, coordinator, config):
-        super().__init__(coordinator, config, "Test Notification")
-
-    @property
-    def available(self) -> bool:
-        return self.device_available
-
-    async def async_press(self):
-        await self.coordinator.async_test_notifications(self.sensor_id)
